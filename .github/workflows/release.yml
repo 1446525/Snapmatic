@@ -1,0 +1,52 @@
+name: Build and Release IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build unsigned IPA
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project Snapmatic.xcodeproj \
+            -target Snapmatic \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            IPHONEOS_DEPLOYMENT_TARGET=16.0 \
+            build
+          mkdir Payload
+          cp -R "build/Build/Products/Release-iphoneos/Snapmatic.app" Payload/
+          zip -qry Snapmatic.ipa Payload
+          ls -lh Snapmatic.ipa
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Snapmatic-ipa
+          path: Snapmatic.ipa
+
+      - name: Attach IPA to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Snapmatic v1.0.${{ github.run_number }}
+          body: |
+            Unsigned Snapmatic IPA built by GitHub Actions.
+            Sideload with AltStore, Sideloadly or TrollStore.
+          files: Snapmatic.ipa
