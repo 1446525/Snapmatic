@@ -30,8 +30,10 @@ struct CameraPreview: UIViewRepresentable {
 
     private func applyPresentation(to view: PreviewUIView) {
         guard let connection = view.previewLayer.connection else { return }
-        if connection.isVideoRotationAngleSupported(90) {
-            connection.videoRotationAngle = 90
+        if #available(iOS 17.0, *) {
+            if connection.isVideoRotationAngleSupported(90) {
+                connection.videoRotationAngle = 90
+            }
         } else if connection.isVideoOrientationSupported {
             connection.videoOrientation = .portrait
         }
