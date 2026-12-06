@@ -16,6 +16,8 @@
 	<string>1</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Snapmatic uses the camera so you can take photos in the style of the in-game phone camera.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Snapmatic uses the microphone to record audio with your video clips.</string>
 	<key>UIDeviceFamily</key>
 	<array>
 		<integer>1</integer>

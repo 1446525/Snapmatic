@@ -10,6 +10,7 @@ enum RailAccessory {
     case dpad
     case triangle
     case circle
+    case feed
 }
 
 struct RailRowData: Identifiable {
@@ -69,6 +70,9 @@ struct RailRow: View {
                 .font(.system(size: 10, weight: .bold))
         case .circle:
             Image(systemName: "circle")
+                .font(.system(size: 10, weight: .bold))
+        case .feed:
+            Image(systemName: "bubble.left.and.bubble.right")
                 .font(.system(size: 10, weight: .bold))
         }
     }

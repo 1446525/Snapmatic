@@ -17,10 +17,15 @@ struct CameraScreen: View {
     @State private var flashOpacity: Double = 0
     @State private var originalBrightness: CGFloat = 0.5
     @State private var hintTask: Task<Void, Never>?
+    @State private var countdownTask: Task<Void, Never>?
+    @State private var countdown: Int?
+    @State private var delayIndex = 0
+    @State private var isVideoMode = false
 
     private static let poses = ["CHILL", "PEACE", "FLEX", "POINT", "HEART", "THUMBS UP"]
     private static let expressions = ["NEUTRAL", "SMILE", "GRIN", "FROWN", "SHOCK", "WINK", "SMIRK"]
     private static let zoomSteps: [CGFloat] = [1, 2, 3, 5]
+    private static let delayOptions = [0, 3, 10]
 
     var body: some View {
         GeometryReader { geo in
@@ -28,7 +33,7 @@ struct CameraScreen: View {
             let bandWidth = (geo.size.width - windowWidth) / 2
 
             ZStack {
-                CameraPreview(session: camera.session, isFront: camera.isFront)
+                CameraPreview(frames: camera.previewFrames)
                     .ignoresSafeArea()
 
                 HStack(spacing: 0) {
@@ -46,6 +51,18 @@ struct CameraScreen: View {
                 CornerTicks()
                     .frame(width: windowWidth * 0.26, height: geo.size.height * 0.075)
                     .position(x: geo.size.width / 2, y: geo.size.height * 0.55)
+
+                if let countdown {
+                    CountdownOverlay(value: countdown)
+                        .position(x: geo.size.width / 2, y: geo.size.height * 0.48)
+                }
+
+                if camera.isRecording {
+                    RecordingBadge(duration: camera.recordingDuration)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(.top, 10)
+                        .padding(.leading, 16)
+                }
 
                 if let hint {
                     Text(hint)
@@ -74,14 +91,20 @@ struct CameraScreen: View {
         .onAppear {
             originalBrightness = UIScreen.main.brightness
             camera.onPhotoCaptured = { data in store.save(data) }
+            camera.onVideoCaptured = { url, duration in store.saveVideo(from: url, duration: duration) }
             camera.start()
+        }
+        .onDisappear {
+            countdownTask?.cancel()
+            camera.stopRecording()
+            UIScreen.main.brightness = originalBrightness
         }
     }
 
     // MARK: - Rail
 
     private var rail: some View {
-        VStack(alignment: .trailing, spacing: 20) {
+        VStack(alignment: .trailing, spacing: 12) {
             ForEach(rows) { RailRow(row: $0) }
         }
         .frame(maxHeight: .infinity, alignment: .center)
@@ -89,7 +112,25 @@ struct CameraScreen: View {
 
     private var rows: [RailRowData] {
         var result: [RailRowData] = [
-            RailRowData(title: "TAKE PHOTO", accessory: .keycap("R2")) { takePhoto() },
+            RailRowData(
+                title: isVideoMode ? "MODE: VIDEO" : "MODE: PHOTO",
+                accessory: .dpad,
+                enabled: !camera.isRecording && !camera.isPreparingRecording
+            ) { isVideoMode.toggle() },
+            RailRowData(
+                title: isVideoMode ? (camera.isRecording ? "STOP VIDEO" : camera.isPreparingRecording ? "STARTING VIDEO" : "RECORD VIDEO") : "TAKE PHOTO",
+                accessory: .keycap(camera.isRecording || camera.isPreparingRecording ? "O" : "R2")
+            ) {
+                if isVideoMode {
+                    if camera.isRecording || camera.isPreparingRecording {
+                        camera.stopRecording()
+                    } else {
+                        camera.startRecording()
+                    }
+                } else {
+                    takePhoto()
+                }
+            },
             RailRowData(
                 title: camera.torchOn ? "LIGHT ON" : "LIGHT OFF",
                 accessory: .keycap("L1")
@@ -110,20 +151,32 @@ struct CameraScreen: View {
             ]
         } else {
             result += [
+                RailRowData(title: "FRONT CAMERA", accessory: .keycap("R3")) { camera.flipCamera() },
                 RailRowData(
                     title: camera.gridOn ? "HIDE GRID" : "SHOW GRID",
                     accessory: .keycap("L3")
-                ) {
-                    camera.setGrid(!camera.gridOn)
-                },
+                ) { camera.setGrid(!camera.gridOn) },
                 RailRowData(title: "ZOOM \(String(format: "%.0f", camera.zoom))X", accessory: .dpad) {
                     cycleZoom()
                 },
-                RailRowData(
-                    title: "FILTER \(PhotoFilter.allCases[camera.filterIndex].label)",
-                    accessory: .dpad
-                ) { cycleFilter() },
             ]
+        }
+
+        result.append(
+            RailRowData(
+                title: "FILTER \(PhotoFilter.allCases[camera.filterIndex].label)",
+                accessory: .dpad
+            ) { cycleFilter() }
+        )
+
+        if !isVideoMode {
+            let delay = Self.delayOptions[delayIndex]
+            result.append(
+                RailRowData(
+                    title: delay == 0 ? "DELAY OFF" : "DELAY \(delay) SEC",
+                    accessory: .dpad
+                ) { cycleDelay() }
+            )
         }
 
         result += [
@@ -131,6 +184,7 @@ struct CameraScreen: View {
                 title: "GALLERY (\(store.photos.count)/\(PhotoStore.capacity))",
                 accessory: .triangle
             ) { route = .gallery },
+            RailRowData(title: "SNAPMATIC FEED", accessory: .feed) { route = .feed },
             RailRowData(title: "EXIT", accessory: .circle) { route = .home },
         ]
 
@@ -140,6 +194,30 @@ struct CameraScreen: View {
     // MARK: - Actions
 
     private func takePhoto() {
+        guard countdown == nil else { return }
+        let delay = Self.delayOptions[delayIndex]
+        guard delay > 0 else {
+            takePhotoNow()
+            return
+        }
+
+        countdownTask?.cancel()
+        countdownTask = Task { @MainActor in
+            for value in stride(from: delay, through: 1, by: -1) {
+                countdown = value
+                do {
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                } catch {
+                    return
+                }
+                if Task.isCancelled { return }
+            }
+            countdown = nil
+            takePhotoNow()
+        }
+    }
+
+    private func takePhotoNow() {
         camera.takePhoto()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         withAnimation(.easeOut(duration: 0.07)) { flashOpacity = 0.9 }
@@ -173,8 +251,14 @@ struct CameraScreen: View {
 
     private func cycleFilter() {
         let nextIndex = (camera.filterIndex + 1) % PhotoFilter.allCases.count
-        camera.filterIndex = nextIndex
+        camera.setFilterIndex(nextIndex)
         showHint("FILTER \(PhotoFilter.allCases[nextIndex].label)")
+    }
+
+    private func cycleDelay() {
+        delayIndex = (delayIndex + 1) % Self.delayOptions.count
+        let delay = Self.delayOptions[delayIndex]
+        showHint(delay == 0 ? "SELF TIMER OFF" : "SELF TIMER: \(delay) SECONDS")
     }
 
     private func showHint(_ text: String) {
@@ -197,9 +281,10 @@ struct CameraScreen: View {
                     .font(.system(size: 18, weight: .bold)).fontWidth(.condensed)
                     .kerning(2)
                     .foregroundStyle(.white)
-                Text("Snapmatic needs the camera to take photos.")
+                Text("Snapmatic needs camera access to take photos and record clips.")
                     .font(.system(size: 13)).fontWidth(.condensed)
                     .foregroundStyle(.white.opacity(0.7))
+                    .multilineTextAlignment(.center)
                 Button {
                     if let url = URL(string: UIApplication.openSettingsURLString) {
                         UIApplication.shared.open(url)
@@ -214,7 +299,47 @@ struct CameraScreen: View {
                         .background(Capsule().fill(Color.white))
                 }
             }
+            .padding(.horizontal, 24)
         }
+    }
+}
+
+private struct CountdownOverlay: View {
+    let value: Int
+
+    var body: some View {
+        Text("\(value)")
+            .font(.system(size: 76, weight: .black, design: .rounded).monospacedDigit())
+            .foregroundStyle(.white)
+            .frame(width: 132, height: 132)
+            .background(Color.black.opacity(0.48), in: Circle())
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.76), lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.45), radius: 16)
+            .accessibilityLabel("Photo in \(value) seconds")
+    }
+}
+
+private struct RecordingBadge: View {
+    let duration: TimeInterval
+
+    private var timeLabel: String {
+        let totalSeconds = Int(duration.rounded(.down))
+        return String(format: "%02d:%02d", totalSeconds / 60, totalSeconds % 60)
+    }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Circle().fill(Color.red).frame(width: 8, height: 8)
+            Text("REC")
+                .font(.system(size: 12, weight: .heavy)).fontWidth(.condensed)
+                .kerning(1.2)
+            Text(timeLabel)
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.black.opacity(0.6), in: Capsule())
     }
 }
 

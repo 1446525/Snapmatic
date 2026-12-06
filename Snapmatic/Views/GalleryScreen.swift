@@ -3,6 +3,7 @@
 //  Snapmatic
 //
 
+import AVKit
 import SwiftUI
 
 struct GalleryScreen: View {
@@ -40,7 +41,7 @@ struct GalleryScreen: View {
 
                 if store.photos.isEmpty {
                     Spacer()
-                    Text("NO PHOTOS YET")
+                    Text("NO PHOTOS OR CLIPS YET")
                         .font(.system(size: 15, weight: .bold)).fontWidth(.condensed)
                         .kerning(2)
                         .foregroundStyle(.white.opacity(0.4))
@@ -59,10 +60,6 @@ struct GalleryScreen: View {
                     }
                 }
             }
-
-            if store.photos.isEmpty {
-                EmptyView()
-            }
         }
         .fullScreenCover(item: $viewerPhoto) { photo in
             PhotoViewer(store: store, photo: photo) {
@@ -72,20 +69,42 @@ struct GalleryScreen: View {
     }
 
     private func thumbnail(_ photo: PhotoStore.Photo) -> some View {
-        Group {
-            if let image = photo.image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Rectangle().fill(Color(white: 0.15))
+        Button {
+            viewerPhoto = photo
+        } label: {
+            ZStack(alignment: .bottomTrailing) {
+                if photo.isVideo {
+                    Rectangle()
+                        .fill(Color(white: 0.13))
+                        .overlay {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 28, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.8))
+                        }
+                } else if let image = photo.image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Rectangle().fill(Color(white: 0.15))
+                }
+
+                if photo.isVideo {
+                    Text(photo.durationLabel ?? "VIDEO")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(Color.black.opacity(0.72), in: Capsule())
+                        .padding(6)
+                }
             }
+            .frame(height: 124)
+            .frame(maxWidth: .infinity)
+            .clipped()
+            .contentShape(Rectangle())
         }
-        .frame(height: 124)
-        .frame(maxWidth: .infinity)
-        .clipped()
-        .contentShape(Rectangle())
-        .onTapGesture { viewerPhoto = photo }
+        .buttonStyle(.plain)
     }
 }
 
@@ -94,27 +113,35 @@ struct PhotoViewer: View {
     let photo: PhotoStore.Photo
     let onClose: () -> Void
 
+    @State private var player: AVPlayer?
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            Group {
-                if let image = photo.image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                } else {
-                    Color(white: 0.1)
-                }
+            if photo.isVideo {
+                VideoPlayer(player: player)
+                    .onAppear {
+                        guard player == nil else { return }
+                        let newPlayer = AVPlayer(url: photo.url)
+                        player = newPlayer
+                        newPlayer.play()
+                    }
+                    .onDisappear { player?.pause() }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let image = photo.image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onTapGesture { onClose() }
+            } else {
+                Color(white: 0.1)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onTapGesture { onClose() }
 
             VStack {
                 HStack {
-                    Button {
-                        onClose()
-                    } label: {
+                    Button(action: onClose) {
                         HStack(spacing: 6) {
                             Text("EXIT")
                                 .font(.system(size: 13, weight: .bold)).fontWidth(.condensed)
@@ -132,6 +159,7 @@ struct PhotoViewer: View {
                         Image(systemName: "trash")
                             .foregroundStyle(.white)
                     }
+                    .accessibilityLabel("Delete from gallery")
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
